@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lamb of the Tianshan — a tiny open world</title>
+<style>html,body{margin:0;height:100%;background:#10131f;overflow:hidden;font-family:Georgia,serif}canvas{display:block;width:100vw;height:100vh}</style>
+</head><body><canvas id="c"></canvas>
+<script>
+"use strict";
+const cv=document.getElementById('c'),x=cv.getContext('2d');
+let W=0,H=0;function rs(){W=cv.width=innerWidth;H=cv.height=innerHeight}addEventListener('resize',rs);rs();
+// deterministic world generation
+let seed=20261226;function rnd(){seed=(seed*1103515245+12345)&0x7fffffff;return seed/0x7fffffff}
+const WORLD=4200;
+const biomes=[ // name, center, radius, ground colors
+ {n:'Sayram Lake',cx:900,cy:900,r:820,c1:'#7ec8e3',c2:'#a8ddf0'},
+ {n:'Lavender Fields',cx:3200,cy:850,r:850,c1:'#9b7ed9',c2:'#b79ce8'},
+ {n:'Golden Desert',cx:950,cy:3250,r:880,c1:'#e8c476',c2:'#f2d894'},
+ {n:'Snow Peaks',cx:3250,cy:3200,r:900,c1:'#eef4fb',c2:'#ffffff'},
+ {n:'Nalati Grassland',cx:2100,cy:2100,r:1050,c1:'#7fbf6a',c2:'#9ad183'}];
+function biomeAt(px,py){let best=biomes[4],bd=1e18;for(const b of biomes){const d=(px-b.cx)**2+(py-b.cy)**2-b.r*b.r;if(d<bd){bd=d;best=b}}return best}
+const trees=[],rocks=[],flowers=[],houses=[];
+for(let i=0;i<900;i++){const px=rnd()*WORLD,py=rnd()*WORLD,b=biomeAt(px,py);
+ if(b.n==='Sayram Lake'&&Math.hypot(px-b.cx,py-b.cy)<430)continue;
+ if(rnd()<.45)trees.push({x:px,y:py,s:.7+rnd()*.9,pine:b.n==='Snow Peaks'||rnd()<.4});
+ else if(rnd()<.5)rocks.push({x:px,y:py,s:.6+rnd()*1.1});
+ else flowers.push({x:px,y:py,c:['#fff','#ffd1e8','#ffe27a','#c9a7ff'][i%4]});}
+for(let i=0;i<14;i++){const a=rnd()*6.28,d=180+rnd()*420;houses.push({x:2100+Math.cos(a)*d,y:2100+Math.sin(a)*d,c:['#f6e7c8','#f3d9c8','#e8f0e2'][i%3]})}
+// 12 golden bells, 3 per outer biome
+const bells=[];const bellSpots=[[620,620],[1180,760],[840,1240],[2920,560],[3520,900],[3150,1220],[600,2980],[1250,3180],[880,3620],[2960,2920],[3560,3260],[3200,3660]];
+for(const [bx,by] of bellSpots)bells.push({x:bx,y:by,got:false,bob:rnd()*6.28});
+const npcs=[
+ {x:2100,y:1980,name:'Old Herder',c:'#8a5a3b',lines:['Twelve golden bells scattered when the wind crossed the Tianshan.','Find them all, little lamb. The lake, the lavender, the desert, the snow — three in each.','Hold SHIFT to run. Press E near folk like me.']},
+ {x:1050,y:1080,name:'Fisher of Sayram',c:'#3b6ea5',lines:['The lake is bluer than the sky today.','A bell glints somewhere along my shore... maybe two. Three, if the gulls are honest.']},
+ {x:3180,y:1020,name:'Lavender Keeper',c:'#7a4fa3',lines:['Mind the purple rows, they bruise like feelings.','Bells hide well in lavender. Follow the sparkle, not the scent.']},
+ {x:1020,y:3120,name:'Desert Guide',c:'#b07a2a',lines:['Sand remembers every hoofprint, then forgets by noon.','Three bells sleep in my dunes. Bring water. Bring patience.']},
+ {x:3220,y:3080,name:'Peak Watcher',c:'#5a7a8a',lines:['Up here the wind files its nails on the rocks.','Three bells in the snow. Your red ribbon will show the way home.']}];
+const player={x:2100,y:2250,vx:0,vy:0,dir:1,step:0,stamina:100};
+const keys={};let started=false,won=false,msg='',msgT=0,dialog=null,dlgLine=0,time=0.32,found=0;
+addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=true;started=true;
+ if(['arrowup','arrowdown','arrowleft','arrowright',' '].includes(e.key.toLowerCase()))e.preventDefault();
+ if(e.key.toLowerCase()==='e')interact();
+ if(e.key.toLowerCase()==='m')showMap=!showMap;});
+addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+let showMap=false;
+function interact(){if(dialog){dlgLine++;if(dlgLine>=dialog.lines.length){dialog=null;dlgLine=0}return}
+ for(const n of npcs)if(Math.hypot(player.x-n.x,player.y-n.y)<90){dialog=n;dlgLine=0;return}}
+function toast(t){msg=t;msgT=260}
+function update(){time=(time+0.000035)%1;
+ if(dialog||won)return;
+ let dx=(keys['d']||keys['arrowright']?1:0)-(keys['a']||keys['arrowleft']?1:0);
+ let dy=(keys['s']||keys['arrowdown']?1:0)-(keys['w']||keys['arrowup']?1:0);
+ const run=(keys['shift'])&&player.stamina>1&&(dx||dy);
+ player.stamina=Math.max(0,Math.min(100,player.stamina+(run?-0.55:0.35)));
+ const sp=run?5.4:3.1,m=Math.hypot(dx,dy)||1;
+ if(dx||dy){player.x+=dx/m*sp;player.y+=dy/m*sp;player.step+=run?.32:.2;if(dx)player.dir=dx}
+ player.x=Math.max(40,Math.min(WORLD-40,player.x));player.y=Math.max(40,Math.min(WORLD-40,player.y));
+ // lake slows you (wading), houses block softly
+ const b=biomeAt(player.x,player.y);
+ for(const h of houses){const d=Math.hypot(player.x-h.x,player.y-h.y);if(d<62&&d>0){player.x=h.x+(player.x-h.x)/d*62;player.y=h.y+(player.y-h.y)/d*62}}
+ for(const bell of bells)if(!bell.got&&Math.hypot(player.x-bell.x,player.y-bell.y)<46){
+   bell.got=true;found++;toast('Golden bell '+found+' of 12 — '+b.n);
+   if(found===12)won=true;}
+ if(msgT>0)msgT--;
+}
+function ellipse(px,py,rx,ry,c){x.fillStyle=c;x.beginPath();x.ellipse(px,py,rx,ry,0,0,6.29);x.fill()}
+function drawLamb(px,py,s,dir,step){const bob=Math.sin(step)*2*s;
+ x.save();x.translate(px,py+bob);x.scale(dir*s,s);
+ x.fillStyle='rgba(0,0,0,.18)';ellipse(0,26-bob,30,8,'rgba(0,0,0,.18)');
+ x.strokeStyle='#6b5540';x.lineWidth=5;x.lineCap='round';
+ for(const [lx,ph] of [[-16,0],[14,3.1],[-6,3.1],[22,0]]){x.beginPath();x.moveTo(lx,14);x.lineTo(lx+Math.sin(step+ph)*7,28);x.stroke()}
+ // fluffy body: overlapping circles
+ x.fillStyle='#fffaf0';for(const [cx,cy,r] of [[-20,0,17],[-6,-9,20],[10,-8,19],[22,1,15],[0,5,20],[-14,7,15],[14,7,15]]){x.beginPath();x.arc(cx,cy,r,0,6.29);x.fill()}
+ x.fillStyle='#f3e6d4';x.beginPath();x.arc(34,-10,13,0,6.29);x.fill(); // face
+ x.fillStyle='#ffb7c9';ellipse(28,-19,9,4.5,'#ffb7c9'); // pink inner ear
+ x.strokeStyle='#d9a441';x.lineWidth=5;x.beginPath();x.arc(27,-20,9,2.6,7.6);x.stroke(); // golden spiral horn
+ x.beginPath();x.arc(27,-20,4.5,2.6,7.6);x.stroke();
+ x.fillStyle='#3a2a1a';x.beginPath();x.arc(39,-12,2.6,0,6.29);x.fill(); // amber-dark eye
+ x.fillStyle='#e8a13a';x.beginPath();x.arc(39.8,-12.8,1.1,0,6.29);x.fill();
+ x.strokeStyle='#c0392b';x.lineWidth=6;x.beginPath();x.moveTo(24,2);x.lineTo(38,-2);x.stroke(); // red collar
+ x.fillStyle='#f1c40f';x.beginPath();x.arc(33,6,5,0,6.29);x.fill(); // gold bell
+ // trailing red ribbon
+ x.strokeStyle='#e74c3c';x.lineWidth=4;x.beginPath();x.moveTo(20,-4);
+ x.quadraticCurveTo(-6,-14+Math.sin(step*1.4)*5,-38,-6+Math.sin(step*1.4+1)*7);x.stroke();
+ x.restore();}
+function drawNPC(n,camx,camy){const px=n.x-camx,py=n.y-camy;if(px<-80||py<-80||px>W+80||py>H+80)return;
+ ellipse(px,py+30,20,6,'rgba(0,0,0,.2)');
+ x.fillStyle=n.c;x.beginPath();x.moveTo(px-16,py+30);x.lineTo(px,py-18);x.lineTo(px+16,py+30);x.fill();
+ x.fillStyle='#f2c9a0';x.beginPath();x.arc(px,py-26,11,0,6.29);x.fill();
+ x.fillStyle='#5a4632';x.fillRect(px-14,py-40,28,6);x.fillRect(px-8,py-48,16,9);
+ const near=Math.hypot(player.x-n.x,player.y-n.y)<90;
+ x.fillStyle='rgba(20,20,30,.75)';const label=n.name+(near?'  [E]':'');
+ x.font='13px Georgia';const w=x.measureText(label).width+14;
+ x.beginPath();x.roundRect(px-w/2,py-72,w,20,9);x.fill();
+ x.fillStyle='#fff';x.textAlign='center';x.fillText(label,px,py-58);}
+function draw(){const camx=Math.max(0,Math.min(WORLD-W,player.x-W/2)),camy=Math.max(0,Math.min(WORLD-H,player.y-H/2));
+ // ground: biome blobs over grass
+ x.fillStyle='#8fca77';x.fillRect(0,0,W,H);
+ for(const b of biomes){const g=x.createRadialGradient(b.cx-camx,b.cy-camy,60,b.cx-camx,b.cy-camy,b.r);
+  g.addColorStop(0,b.c2);g.addColorStop(.75,b.c1);g.addColorStop(1,'rgba(143,202,119,0)');
+  x.fillStyle=g;x.beginPath();x.arc(b.cx-camx,b.cy-camy,b.r,0,6.29);x.fill()}
+ // lake water
+ const lk=biomes[0];ellipse(lk.cx-camx,lk.cy-camy,440,360,'#2e86c9');ellipse(lk.cx-camx-40,lk.cy-camy-30,380,300,'#3d9bd6');
+ x.strokeStyle='rgba(255,255,255,.5)';x.lineWidth=2;
+ for(let i=0;i<7;i++){x.beginPath();x.arc(lk.cx-camx,lk.cy-camy,90+i*46,performance.now()/2400+i,performance.now()/2400+i+1.1);x.stroke()}
+ // paths from grassland to each biome
+ x.strokeStyle='rgba(222,199,150,.75)';x.lineWidth=26;x.lineCap='round';
+ for(const b of biomes.slice(0,4)){x.beginPath();x.moveTo(2100-camx,2100-camy);
+  x.quadraticCurveTo((2100+b.cx)/2-camx+120,(2100+b.cy)/2-camy-80,b.cx-camx,b.cy-camy);x.stroke()}
+ // scenery sorted by y with actors
+ const items=[];
+ for(const t of trees)items.push({y:t.y,f:()=>{const px=t.x-camx,py=t.y-camy;if(px<-70||py<-90||px>W+70||py>H+70)return;
+   x.fillStyle='#7a5a3a';x.fillRect(px-3*t.s,py,6*t.s,20*t.s);
+   if(t.pine){x.fillStyle='#2e6b46';for(let i=0;i<3;i++){x.beginPath();x.moveTo(px-(24-i*6)*t.s,py-(6+i*16)*t.s);x.lineTo(px,py-(38+i*16)*t.s);x.lineTo(px+(24-i*6)*t.s,py-(6+i*16)*t.s);x.fill()}}
+   else{x.fillStyle='#3f8f4f';for(const [ox,oy,r] of [[0,-34,24],[-18,-20,17],[18,-20,17]]){x.beginPath();x.arc(px+ox*t.s,py+oy*t.s,r*t.s,0,6.29);x.fill()}}}});
+ for(const r of rocks)items.push({y:r.y,f:()=>{const px=r.x-camx,py=r.y-camy;if(px<-50||py<-50||px>W+50||py>H+50)return;
+   x.fillStyle='#9aa3ab';x.beginPath();x.moveTo(px-20*r.s,py+8*r.s);x.lineTo(px-8*r.s,py-14*r.s);x.lineTo(px+12*r.s,py-18*r.s);x.lineTo(px+22*r.s,py+8*r.s);x.fill();
+   x.fillStyle='#c3ccd3';x.beginPath();x.moveTo(px-8*r.s,py-14*r.s);x.lineTo(px+12*r.s,py-18*r.s);x.lineTo(px+6*r.s,py-2*r.s);x.fill()}});
+ for(const f of flowers)items.push({y:f.y,f:()=>{const px=f.x-camx,py=f.y-camy;if(px<-10||py<-10||px>W+10||py>H+10)return;
+   x.fillStyle=f.c;x.beginPath();x.arc(px,py,3,0,6.29);x.fill()}});
+ for(const h of houses)items.push({y:h.y+30,f:()=>{const px=h.x-camx,py=h.y-camy;if(px<-90||py<-90||px>W+90||py>H+90)return;
+   x.fillStyle='rgba(0,0,0,.15)';ellipse(px,py+34,52,10,'rgba(0,0,0,.15)');
+   x.fillStyle=h.c;x.fillRect(px-42,py-18,84,52);
+   x.fillStyle='#a8543a';x.beginPath();x.moveTo(px-52,py-18);x.lineTo(px,py-52);x.lineTo(px+52,py-18);x.fill();
+   x.fillStyle='#6b4630';x.fillRect(px-9,py+6,18,28);x.fillStyle='#ffe9a8';x.fillRect(px-32,py-6,15,15);x.fillRect(px+18,py-6,15,15)}});
+ for(const n of npcs)items.push({y:n.y,f:()=>drawNPC(n,camx,camy)});
+ items.push({y:player.y,f:()=>drawLamb(player.x-camx,player.y-camy,1,player.dir,player.step)});
+ items.sort((a,b)=>a.y-b.y);for(const it of items)it.f();
+ // bells on top, sparkling
+ for(const bell of bells){if(bell.got)continue;const px=bell.x-camx,py=bell.y-camy+Math.sin(performance.now()/420+bell.bob)*5;
+  if(px<-40||py<-40||px>W+40||py>H+40)continue;
+  const g=x.createRadialGradient(px,py,2,px,py,34);g.addColorStop(0,'rgba(255,215,80,.85)');g.addColorStop(1,'rgba(255,215,80,0)');
+  x.fillStyle=g;x.beginPath();x.arc(px,py,34,0,6.29);x.fill();
+  x.fillStyle='#f1c40f';x.beginPath();x.arc(px,py,10,3.4,6.0);x.lineTo(px+11,py+9);x.lineTo(px-11,py+9);x.fill();
+  x.fillStyle='#b8860b';x.beginPath();x.arc(px,py+12,4,0,6.29);x.fill()}
+ // day-night tint
+ const night=Math.max(0,Math.sin((time-0.72)*6.283))*0.42;
+ if(night>0.01){x.fillStyle='rgba(18,24,64,'+night+')';x.fillRect(0,0,W,H);
+  x.fillStyle='rgba(255,255,255,'+(night*1.4)+')';
+  for(let i=0;i<70;i++){const sx=(i*197)%W,sy=(i*131)%(H*.6);x.fillRect(sx,sy,2,2)}}
+ // HUD
+ const b=biomeAt(player.x,player.y);
+ x.fillStyle='rgba(16,19,31,.72)';x.beginPath();x.roundRect(16,16,300,86,14);x.fill();
+ x.fillStyle='#f7e8b0';x.font='bold 19px Georgia';x.textAlign='left';x.fillText('🔔 '+found+' / 12 golden bells',32,46);
+ x.fillStyle='#fff';x.font='15px Georgia';x.fillText(b.n,32,70);
+ x.fillStyle='rgba(255,255,255,.25)';x.fillRect(32,80,180,7);
+ x.fillStyle='#7ed37e';x.fillRect(32,80,180*player.stamina/100,7);
+ // minimap
+ const mw=170,mx=W-mw-16,my=16;x.fillStyle='rgba(16,19,31,.72)';x.beginPath();x.roundRect(mx-8,my-8,mw+16,mw+16,14);x.fill();
+ for(const bb of biomes){x.fillStyle=bb.c1;x.beginPath();x.arc(mx+bb.cx/WORLD*mw,my+bb.cy/WORLD*mw,bb.r/WORLD*mw,0,6.29);x.fill()}
+ for(const bell of bells)if(!bell.got){x.fillStyle='#ffd700';x.beginPath();x.arc(mx+bell.x/WORLD*mw,my+bell.y/WORLD*mw,3,0,6.29);x.fill()}
+ x.fillStyle='#e74c3c';x.beginPath();x.arc(mx+player.x/WORLD*mw,my+player.y/WORLD*mw,4.5,0,6.29);x.fill();
+ x.strokeStyle='#fff';x.lineWidth=1.5;x.stroke();
+ if(msgT>0){x.font='bold 20px Georgia';const w=x.measureText(msg).width+36;
+  x.fillStyle='rgba(16,19,31,.8)';x.beginPath();x.roundRect(W/2-w/2,26,w,40,20);x.fill();
+  x.fillStyle='#f7e8b0';x.textAlign='center';x.fillText(msg,W/2,53)}
+ if(dialog){x.fillStyle='rgba(16,19,31,.88)';x.beginPath();x.roundRect(W/2-340,H-168,680,128,16);x.fill();
+  x.strokeStyle='#d9a441';x.lineWidth=2;x.stroke();
+  x.fillStyle='#f7e8b0';x.font='bold 19px Georgia';x.textAlign='left';x.fillText(dialog.name,W/2-308,H-132);
+  x.fillStyle='#fff';x.font='18px Georgia';wrap(dialog.lines[dlgLine],W/2-308,H-102,616,24);
+  x.fillStyle='rgba(255,255,255,.6)';x.font='14px Georgia';x.fillText('[E] continue',W/2+216,H-58)}
+ if(!started){x.fillStyle='rgba(10,13,24,.62)';x.fillRect(0,0,W,H);
+  x.textAlign='center';x.fillStyle='#f7e8b0';x.font='bold 54px Georgia';x.fillText('Lamb of the Tianshan',W/2,H/2-90);
+  x.fillStyle='#fff';x.font='21px Georgia';
+  x.fillText('An open world of lake, lavender, desert and snow.',W/2,H/2-44);
+  x.fillText('Find the 12 golden bells. Talk to the folk who live here.',W/2,H/2-12);
+  x.font='18px Georgia';x.fillStyle='#ffd9a0';
+  x.fillText('WASD / Arrow keys — walk      SHIFT — run      E — talk',W/2,H/2+42);
+  x.fillText('Press any key to begin',W/2,H/2+86)}
+ if(won){x.fillStyle='rgba(10,13,24,.66)';x.fillRect(0,0,W,H);x.textAlign='center';
+  x.fillStyle='#f7e8b0';x.font='bold 52px Georgia';x.fillText('🔔 All twelve bells ring again 🔔',W/2,H/2-30);
+  x.fillStyle='#fff';x.font='22px Georgia';
+  x.fillText('From Sayram Lake to the snow peaks, the Tianshan sings.',W/2,H/2+18);
+  x.fillText('Thank you for wandering, little lamb.',W/2,H/2+54)}
+}
+function wrap(t,px,py,max,lh){const words=t.split(' ');let line='',yy=py;
+ for(const w of words){if(x.measureText(line+w).width>max){x.fillText(line,px,yy);line='';yy+=lh}line+=w+' '}
+ x.fillText(line,px,yy)}
+function loop(){update();draw();requestAnimationFrame(loop)}loop();
+</script></body></html>
